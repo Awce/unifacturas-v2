@@ -1,0 +1,589 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ==========================================
+// 1. MULTI-TENANT, USUARIOS Y SUSCRIPCIONES
+// ==========================================
+
+model Company {
+  id                   String             @id @default(cuid())
+  name                 String
+  legalName            String
+  taxId                String
+  taxRegime            String
+  postalCode           String
+  countryCode          String             @default("MX")
+
+  street               String?
+  extNumber            String?
+  intNumber            String?
+  neighborhood         String?
+  municipality         String?
+  state                String?
+
+  inventoryMethod      InventoryMethod    @default(PERPETUAL)
+  enablePos            Boolean            @default(true)
+  enableInventory      Boolean            @default(true)
+
+  plan                 SubscriptionPlan   @default(FREE)
+  stripeCustomerId     String?            @unique
+  stripeSubscriptionId String?            @unique
+  subscriptionStatus   String?            @default("active")
+
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
+
+  users                UserCompany[]
+  fiscalConfig         FiscalConfig?
+  documentSeries       DocumentSeries[]
+  locations            Location[]
+  contacts             Contact[]
+  categories           Category[]
+  products             Product[]
+  cashRegisters        CashRegister[]
+  sales                Sale[]
+  invoices             Invoice[]
+  purchases            Purchase[]
+  transactions         Transaction[]
+  auditLogs            AuditLog[]
+}
+
+model User {
+  id             String        @id @default(cuid())
+  email          String        @unique
+  passwordHash   String
+  fullName       String
+  active         Boolean       @default(true)
+  lastLoginAt    DateTime?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  companies      UserCompany[]
+  cashShifts     CashShift[]
+  sales          Sale[]
+  auditLogs      AuditLog[]
+}
+
+model UserCompany {
+  id        String   @id @default(cuid())
+  userId    String
+  companyId String
+  role      UserRole @default(CASHIER)
+  active    Boolean  @default(true)
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, companyId])
+}
+
+// ==========================================
+// 2. CONFIGURACIÓN FISCAL (FACTURA-LO + CSD)
+// ==========================================
+
+model FiscalConfig {
+  id                   String     @id @default(cuid())
+  companyId            String     @unique
+  mode                 FiscalMode @default(SANDBOX)
+
+  pacApiKeySandbox     String?
+  pacApiKeyProd        String?
+  timbresBalance       Int        @default(0)
+
+  cerPemEncrypted      String?    @db.Text
+  keyPemEncrypted      String?    @db.Text
+  csdPasswordEncrypted String?
+  csdSerialNumber      String?
+  csdValidUntil        DateTime?
+
+  logoUrl              String?
+  headerText           String?
+  primaryColor         String     @default("#6D28D9")
+  customInvoiceEjs     String?    @db.Text
+  customTicketEjs      String?    @db.Text
+
+  updatedAt            DateTime   @updatedAt
+  company              Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+}
+
+model DocumentSeries {
+  id          String      @id @default(cuid())
+  companyId   String
+  name        String
+  invoiceType InvoiceType @default(I)
+  series      String
+  nextFolio   Int         @default(1)
+  isDefault   Boolean     @default(false)
+
+  company     Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, series])
+}
+
+// ==========================================
+// 3. DIRECTORIO (CLIENTES, PROVEEDORES, USUARIOS)
+// ==========================================
+
+model Contact {
+  id                   String        @id @default(cuid())
+  companyId            String
+  types                ContactType[]
+
+  name                 String
+  legalName            String?
+  taxId                String?
+  taxRegime            String?
+  cfdiUse              String?
+  defaultPaymentMethod String?
+  email                String?
+  phone                String?
+
+  postalCode           String?
+  street               String?
+  extNumber            String?
+  intNumber            String?
+  neighborhood         String?
+  municipality         String?
+  state                String?
+  countryCode          String        @default("MX")
+
+  active               Boolean       @default(true)
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
+
+  company              Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  sales                Sale[]
+  invoices             Invoice[]
+  purchases            Purchase[]
+
+  @@index([companyId, taxId])
+}
+
+// ==========================================
+// 4. CATÁLOGO DE PRODUCTOS E INVENTARIO
+// ==========================================
+
+model Location {
+  id            String         @id @default(cuid())
+  companyId     String
+  name          String
+  address       String?
+  isDefault     Boolean        @default(false)
+
+  company       Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  cashRegisters CashRegister[]
+  transactions  Transaction[]
+}
+
+model Category {
+  id        String    @id @default(cuid())
+  companyId String
+  name      String
+  color     String?   @default("#7C3AED")
+  icon      String?
+
+  company   Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  products  Product[]
+
+  @@unique([companyId, name])
+}
+
+model Product {
+  id                String             @id @default(cuid())
+  companyId         String
+  categoryId        String?
+
+  sku               String
+  barcode           String?
+  name              String
+  description       String?
+  brand             String?
+  modelYear         String?
+  size              String?
+  color             String?
+  imageUrl          String?
+
+  cost              Decimal            @default(0) @db.Decimal(14, 4)
+  price             Decimal            @db.Decimal(14, 4)
+
+  trackInventory    Boolean            @default(true)
+  stock             Decimal            @default(0) @db.Decimal(14, 4)
+  reorderPoint      Decimal            @default(0) @db.Decimal(14, 4)
+  inventoryStage    InventoryStage     @default(FINISHED_GOOD)
+  inventoryFunction InventoryFunction  @default(CYCLE)
+
+  satProdServCode   String             @default("01010101")
+  satUnitCode       String             @default("H87")
+  taxObject         String             @default("02")
+  ivaRate           Decimal            @default(0.16) @db.Decimal(6, 4)
+  iepsRate          Decimal            @default(0) @db.Decimal(6, 4)
+  isrRetention      Decimal            @default(0) @db.Decimal(6, 4)
+  ivaRetention      Decimal            @default(0) @db.Decimal(6, 4)
+
+  active            Boolean            @default(true)
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+
+  company           Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  category          Category?          @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  saleItems         SaleItem[]
+  invoiceItems      InvoiceItem[]
+  purchaseItems     PurchaseItem[]
+  transactions      Transaction[]
+
+  @@unique([companyId, sku])
+  @@index([companyId, barcode])
+}
+
+// ==========================================
+// 5. PUNTO DE VENTA (POS), CAJA Y ARQUEOS
+// ==========================================
+
+model CashRegister {
+  id         String      @id @default(cuid())
+  companyId  String
+  locationId String
+  name       String
+  active     Boolean     @default(true)
+
+  company    Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  location   Location    @relation(fields: [locationId], references: [id], onDelete: Cascade)
+  shifts     CashShift[]
+}
+
+model CashShift {
+  id             String         @id @default(cuid())
+  cashRegisterId String
+  userId         String
+  status         ShiftStatus    @default(OPEN)
+
+  openedAt       DateTime       @default(now())
+  closedAt       DateTime?
+  openingCash    Decimal        @default(0) @db.Decimal(14, 2)
+  expectedCash   Decimal?       @db.Decimal(14, 2)
+  actualCash     Decimal?       @db.Decimal(14, 2)
+  difference     Decimal?       @db.Decimal(14, 2)
+  notes          String?
+
+  cashRegister   CashRegister   @relation(fields: [cashRegisterId], references: [id])
+  user           User           @relation(fields: [userId], references: [id])
+  sales          Sale[]
+  cashMovements  CashMovement[]
+}
+
+model CashMovement {
+  id          String           @id @default(cuid())
+  cashShiftId String
+  type        CashMovementType
+  amount      Decimal          @db.Decimal(14, 2)
+  reason      String
+  createdAt   DateTime         @default(now())
+
+  cashShift   CashShift        @relation(fields: [cashShiftId], references: [id], onDelete: Cascade)
+}
+
+// ==========================================
+// 6. VENTAS (TICKETS) Y PAGOS
+// ==========================================
+
+model Sale {
+  id                String     @id @default(cuid())
+  companyId         String
+  cashShiftId       String?
+  customerId        String?
+  userId            String
+
+  ticketNumber      String
+  status            SaleStatus @default(COMPLETED)
+  subtotal          Decimal    @db.Decimal(14, 2)
+  discount          Decimal    @default(0) @db.Decimal(14, 2)
+  tax               Decimal    @db.Decimal(14, 2)
+  total             Decimal    @db.Decimal(14, 2)
+  currency          String     @default("MXN")
+
+  includeInGlobal   Boolean    @default(true)
+  globalInvoiceId   String?
+
+  createdAt         DateTime   @default(now())
+
+  company           Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  cashShift         CashShift? @relation(fields: [cashShiftId], references: [id])
+  customer          Contact?   @relation(fields: [customerId], references: [id])
+  user              User       @relation(fields: [userId], references: [id])
+  items             SaleItem[]
+  payments          Payment[]
+  invoice           Invoice?   @relation("SaleToInvoice")
+
+  @@index([companyId, createdAt])
+}
+
+model SaleItem {
+  id          String   @id @default(cuid())
+  saleId      String
+  productId   String?
+  description String
+  quantity    Decimal  @db.Decimal(14, 4)
+  unitPrice   Decimal  @db.Decimal(14, 4)
+  discount    Decimal  @default(0) @db.Decimal(14, 2)
+  tax         Decimal  @db.Decimal(14, 2)
+  total       Decimal  @db.Decimal(14, 2)
+
+  sale        Sale     @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  product     Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
+}
+
+model Payment {
+  id          String   @id @default(cuid())
+  saleId      String
+  paymentForm String
+  amount      Decimal  @db.Decimal(14, 2)
+  reference   String?
+  paidAt      DateTime @default(now())
+
+  sale        Sale     @relation(fields: [saleId], references: [id], onDelete: Cascade)
+}
+
+// ==========================================
+// 7. COMPROBANTES FISCALES (UNIVERSAL / CFDI 4.0)
+// ==========================================
+
+model Invoice {
+  id                 String        @id @default(cuid())
+  companyId          String
+  customerId         String?
+  saleId             String?       @unique
+
+  countryCode        String        @default("MX")
+  type               InvoiceType   @default(I)
+  isGlobal           Boolean       @default(false)
+  status             InvoiceStatus @default(DRAFT)
+
+  series             String?
+  folio              Int?
+  issueDate          DateTime      @default(now())
+  currency           String        @default("MXN")
+  exchangeRate       Decimal       @default(1) @db.Decimal(10, 4)
+
+  paymentForm        String?
+  paymentMethod      String?
+  cfdiUse            String?
+  exportCode         String        @default("01")
+  paymentConditions  String?
+  notes              String?
+
+  subtotal           Decimal       @db.Decimal(14, 2)
+  discount           Decimal       @default(0) @db.Decimal(14, 2)
+  taxTransferred     Decimal       @default(0) @db.Decimal(14, 2)
+  taxRetained        Decimal       @default(0) @db.Decimal(14, 2)
+  total              Decimal       @db.Decimal(14, 2)
+
+  uuid               String?       @unique
+  stampedAt          DateTime?
+  xmlUrl             String?
+  pdfUrl             String?
+  pacCode            String?
+  pacMessage         String?
+
+  cancelReason       String?
+  substitutionUuid   String?
+  cancelledAt        DateTime?
+
+  complementsData    Json?
+
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+
+  company            Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  customer           Contact?      @relation(fields: [customerId], references: [id])
+  sale               Sale?         @relation("SaleToInvoice", fields: [saleId], references: [id])
+  items              InvoiceItem[]
+
+  @@index([companyId, type, status])
+  @@index([companyId, issueDate])
+}
+
+model InvoiceItem {
+  id              String   @id @default(cuid())
+  invoiceId       String
+  productId       String?
+
+  satProdServCode String
+  satUnitCode     String
+  taxObject       String   @default("02")
+  sku             String?
+  description     String
+  quantity        Decimal  @db.Decimal(14, 4)
+  unitPrice       Decimal  @db.Decimal(14, 4)
+  discount        Decimal  @default(0) @db.Decimal(14, 2)
+  taxTransferred  Decimal  @default(0) @db.Decimal(14, 2)
+  taxRetained     Decimal  @default(0) @db.Decimal(14, 2)
+  total           Decimal  @db.Decimal(14, 2)
+
+  invoice         Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  product         Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
+}
+
+// ==========================================
+// 8. COMPRAS, KARDEX (TRANSACTIONS) Y AUDITORÍA
+// ==========================================
+
+model Purchase {
+  id         String         @id @default(cuid())
+  companyId  String
+  supplierId String
+  reference  String?
+  total      Decimal        @db.Decimal(14, 2)
+  date       DateTime       @default(now())
+  notes      String?
+
+  company    Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  supplier   Contact        @relation(fields: [supplierId], references: [id])
+  items      PurchaseItem[]
+}
+
+model PurchaseItem {
+  id         String   @id @default(cuid())
+  purchaseId String
+  productId  String
+  quantity   Decimal  @db.Decimal(14, 4)
+  unitCost   Decimal  @db.Decimal(14, 4)
+  total      Decimal  @db.Decimal(14, 2)
+
+  purchase   Purchase @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  product    Product  @relation(fields: [productId], references: [id])
+}
+
+model Transaction {
+  id            String          @id @default(cuid())
+  companyId     String
+  productId     String
+  locationId    String?
+  type          TransactionType
+  quantity      Decimal         @db.Decimal(14, 4)
+  unitCost      Decimal?        @db.Decimal(14, 4)
+  referenceType String?
+  referenceId   String?
+  notes         String?
+  createdAt     DateTime        @default(now())
+
+  company       Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  product       Product         @relation(fields: [productId], references: [id])
+  location      Location?       @relation(fields: [locationId], references: [id])
+
+  @@index([companyId, productId, createdAt])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  companyId  String
+  userId     String?
+  entityType String
+  entityId   String
+  action     String
+  details    Json?
+  createdAt  DateTime @default(now())
+
+  company    Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user       User?    @relation(fields: [userId], references: [id])
+}
+
+// ==========================================
+// ENUMS
+// ==========================================
+
+enum SubscriptionPlan {
+  FREE
+  FOUNDER
+  BASIC
+  PRO
+  ENTERPRISE
+}
+
+enum UserRole {
+  OWNER
+  ADMIN
+  MANAGER
+  ACCOUNTANT
+  CASHIER
+  SALESPERSON
+}
+
+enum FiscalMode {
+  SANDBOX
+  PRODUCTION
+}
+
+enum ContactType {
+  CUSTOMER
+  SUPPLIER
+  USER
+}
+
+enum InventoryMethod {
+  PERPETUAL
+  PERIODIC
+}
+
+enum InventoryStage {
+  RAW_MATERIAL
+  WORK_IN_PROGRESS
+  FINISHED_GOOD
+  MRO
+}
+
+enum InventoryFunction {
+  CYCLE
+  SAFETY
+  IN_TRANSIT
+  SEASONAL
+  OBSOLETE
+}
+
+enum ShiftStatus {
+  OPEN
+  CLOSED
+}
+
+enum CashMovementType {
+  IN
+  OUT
+}
+
+enum SaleStatus {
+  COMPLETED
+  CANCELLED
+  REFUNDED
+}
+
+enum InvoiceType {
+  I
+  E
+  T
+  N
+  P
+  RETENCIONES
+}
+
+enum InvoiceStatus {
+  DRAFT
+  GENERATING
+  STAMPING
+  STAMPED
+  CANCEL_REQUESTED
+  CANCELLED
+  ERROR
+}
+
+enum TransactionType {
+  INITIAL_STOCK
+  PURCHASE
+  SALE
+  RETURN
+  ADJUSTMENT
+  TRANSFER
+}

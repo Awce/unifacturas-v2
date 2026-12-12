@@ -1,0 +1,16 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: unifacturas_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: unifacturas
+      POSTGRES_PASSWORD: unifacturas_dev_password
+      POSTGRES_DB: unifacturas_dev
+    ports:
+      - "5435:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+volumes:
+  pgdata:
